@@ -251,6 +251,16 @@ class SettingsDialog(QDialog):
         self.texthooker_port_spin.setValue(config.texthooker_port)
         texthooker_layout.addRow("Port:", self.texthooker_port_spin)
 
+        self.reading_log_check = QCheckBox()
+        self.reading_log_check.setChecked(config.reading_log_enabled)
+        self.reading_log_check.setToolTip("Send each new line, with the program it came from, to a reading-log server "
+                                          "(no page needs to be open). Lines are queued while it can't be reached.")
+        texthooker_layout.addRow("Reading Log:", self.reading_log_check)
+
+        self.reading_log_url_edit = QLineEdit(config.reading_log_url)
+        self.reading_log_url_edit.setPlaceholderText("http://server:port")
+        texthooker_layout.addRow("Log Server:", self.reading_log_url_edit)
+
         texthooker_group.setLayout(texthooker_layout)
         self.tab_general_layout.addWidget(texthooker_group)
 
@@ -706,6 +716,8 @@ class SettingsDialog(QDialog):
         config.per_game_scan_area = self.per_game_area_check.isChecked()
         config.pause_outside_games = self.pause_outside_games_check.isChecked()
         config.texthooker_port = self.texthooker_port_spin.value()
+        config.reading_log_enabled = self.reading_log_check.isChecked()
+        config.reading_log_url = self.reading_log_url_edit.text().strip()
         config.frequency_list_path = self.freq_path_edit.text().strip()
         config.anki_enabled = self.anki_enabled_check.isChecked()
         config.anki_connect_url = self.anki_url_edit.text().strip()

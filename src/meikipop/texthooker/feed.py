@@ -9,6 +9,7 @@ from typing import Callable, List, Optional
 
 from meikipop.config.config import config
 from meikipop.ocr.interface import Paragraph
+from meikipop.texthooker.reading_log import ReadingLog
 from meikipop.texthooker.server import TexthookerServer
 from meikipop.utils.japanese import JAPANESE_REGEX
 
@@ -35,6 +36,7 @@ class TextFeed:
 
     def __init__(self, fix_text: Optional[Callable[[str], str]] = None):
         self.server = TexthookerServer()
+        self.reading_log = ReadingLog()
         self.fix_text = fix_text
         self._lock = threading.Lock()
         self._candidates = {}  # line -> scans in a row it has been seen
@@ -63,7 +65,7 @@ class TextFeed:
 
     @property
     def active(self):
-        return config.texthooker_enabled and self.server.running
+        return (config.texthooker_enabled and self.server.running) or self.reading_log.enabled
 
     def _keep_server_alive(self):
         # if the server thread ever dies, start it again (at most every 30s)
@@ -146,8 +148,11 @@ class TextFeed:
     def _send(self, text: str, full_line: str):
         self._recent.append(full_line)
         logger.info(f"Texthooker: {text}")
-        self.server.broadcast(text)
+        if config.texthooker_enabled and self.server.running:
+            self.server.broadcast(text)
+        self.reading_log.add(text)
 
     def stop(self):
         self._watchdog_stop.set()
         self.server.stop()
+        self.reading_log.stop()
