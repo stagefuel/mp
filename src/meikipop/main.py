@@ -113,6 +113,8 @@ def run_gamescope_gui():
     signal.signal(signal.SIGTERM, signal_handler)
     exit_code = app.exec()
 
+    from meikipop.screenshot import gamescope_capture
+    gamescope_capture.shutdown()  # pause, then disconnect gamescope's stream (a hard drop can crash gamescope)
     shared_state.running = False
     shared_state.screenshot_trigger_event.set()
     shared_state.ocr_queue.put(None)

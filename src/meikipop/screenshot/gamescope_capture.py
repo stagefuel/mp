@@ -9,8 +9,10 @@ the latest frame when a screenshot is actually requested.
 Frames are returned in overlay space (the size of Steam's display), so they line up
 with the cursor coordinates and the popup host - see meikipop/gamescope.py.
 """
+import atexit
 import logging
 import threading
+import time
 
 import gi
 gi.require_version('Gst', '1.0')
@@ -23,6 +25,8 @@ from mss.screenshot import ScreenShot, Size
 from meikipop.gamescope import gamescope
 
 logger = logging.getLogger(__name__)
+
+STOP_GRACE = 0.6  # s between pausing and disconnecting the stream (see GamescopeStream._teardown)
 
 PIPELINE = (
     'pipewiresrc target-object=gamescope always-copy=true ! '
@@ -44,6 +48,7 @@ class GamescopeStream:
         sink = self.pipeline.get_by_name('sink')
         sink.connect('new-sample', self._on_new_sample)
         self.pipeline.set_state(Gst.State.PLAYING)
+        atexit.register(self.stop)
         logger.info("Game Mode: reading the gamescope PipeWire stream")
 
     def _on_new_sample(self, appsink):
@@ -85,7 +90,26 @@ class GamescopeStream:
         return data, width, height
 
     def stop(self):
-        self.pipeline.set_state(Gst.State.NULL)
+        """Close the stream cleanly (idempotent): pause, give gamescope time to notice, then disconnect.
+        Dropping a PLAYING stream makes gamescope free the capture buffers on its PipeWire thread while its
+        compositor thread may still be painting into one (paint_pipewire -> vulkan_screenshot); on NVIDIA that
+        segfaults gamescope and takes the whole Game Mode session down (gamescope#2641)."""
+        pipeline, self.pipeline = self.pipeline, None
+        if pipeline is None:
+            return
+        try:
+            pipeline.set_state(Gst.State.PAUSED)
+            pipeline.get_state(Gst.SECOND)
+            time.sleep(STOP_GRACE)
+        finally:
+            pipeline.set_state(Gst.State.NULL)
+        logger.info("Game Mode: gamescope stream closed")
+
+
+def shutdown():
+    """Close the capture stream before the process exits (main() calls this after the Qt loop)."""
+    if _stream is not None:
+        _stream.stop()
 
 
 _stream = None

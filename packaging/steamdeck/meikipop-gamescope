@@ -48,12 +48,35 @@ else
     exec "$@"
 fi
 
-# not the game's LD_PRELOAD / LD_LIBRARY_PATH (Steam overlay hooks and runtime libraries are for the game)
-env -u LD_PRELOAD -u LD_LIBRARY_PATH "${cmd[@]}" --gamescope ${SteamAppId:+--appid "$SteamAppId"} >> "$log" 2>&1 &
-meikipop=$!
+# meikipop runs in its own transient user service, outside the game's process tree: when a game is closed from
+# Steam's menu, Steam signals that whole tree, the Flatpak sandbox dies and SIGKILLs meikipop (bwrap
+# --die-with-parent), and a gamescope PipeWire stream dropped like that can crash gamescope (gamescope#2641),
+# taking Game Mode down. Outside the tree meikipop always quits by itself (~3 s after its game is gone) and
+# closes the stream cleanly. Without systemd-run (or MEIKIPOP_NO_UNIT=1) it falls back to a child process.
+# Not the game's LD_PRELOAD / LD_LIBRARY_PATH (Steam overlay hooks and runtime libraries are for the game).
+args=("${cmd[@]}" --gamescope ${SteamAppId:+--appid "$SteamAppId"})
+unit=""
+if [ -z "${MEIKIPOP_NO_UNIT:-}" ] && command -v systemd-run >/dev/null 2>&1; then
+    unit="meikipop-${SteamAppId:-game}-$$"
+    envs=()
+    for v in DISPLAY XAUTHORITY SteamAppId SteamGameId ENABLE_GAMESCOPE_WSI MEIKIPOP_OVERLAY_DISPLAY \
+             LANG LC_ALL XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS; do
+        [ -n "${!v:-}" ] && envs+=(-E "$v=${!v}")
+    done
+    if ! systemd-run --user --quiet --collect --unit="$unit" "${envs[@]}" \
+            /bin/sh -c 'exec "$@" >> "$0" 2>&1' "$log" "${args[@]}" 2>> "$log"; then
+        echo "systemd-run failed - running meikipop as a child process" >> "$log"
+        unit=""
+    fi
+fi
+if [ -z "$unit" ]; then
+    env -u LD_PRELOAD -u LD_LIBRARY_PATH "${args[@]}" >> "$log" 2>&1 &
+    meikipop=$!
+fi
+alive() { if [ -n "$unit" ]; then systemctl --user -q is-active "$unit" 2>/dev/null; else kill -0 "$meikipop" 2>/dev/null; fi; }
 
 if [ -n "$attach" ]; then  # follow the game's reaper (the pattern can't match this script's own argv)
-    while kill -0 "$meikipop" 2>/dev/null && pgrep -f "reaper SteamLaunch AppId=$SteamAppId( |\$)" >/dev/null; do
+    while alive && pgrep -f "reaper SteamLaunch AppId=$SteamAppId( |\$)" >/dev/null; do
         sleep 2
     done
     status=0
@@ -62,6 +85,22 @@ else
     status=$?
 fi
 
-kill "$meikipop" 2>/dev/null
-wait "$meikipop" 2>/dev/null
+# Give meikipop time to quit by itself (it does ~3 s after its game is gone, closing the stream cleanly).
+for _ in $(seq 1 20); do
+    alive || break
+    sleep 0.5
+done
+if [ -n "$unit" ]; then
+    if alive; then  # SIGTERM meikipop's own python (it closes the stream, then quits), not the sandbox around it
+        cg=$(systemctl --user show -p ControlGroup --value "$unit" 2>/dev/null)
+        for p in $(cat "/sys/fs/cgroup$cg/cgroup.procs" 2>/dev/null); do
+            case "$(cat /proc/$p/comm 2>/dev/null)" in python3|python|meikipop) kill -TERM "$p" 2>/dev/null;; esac
+        done
+        for _ in $(seq 1 10); do alive || break; sleep 0.5; done
+        alive && systemctl --user stop "$unit" 2>/dev/null
+    fi
+else
+    kill "$meikipop" 2>/dev/null
+    wait "$meikipop" 2>/dev/null
+fi
 exit "$status"
