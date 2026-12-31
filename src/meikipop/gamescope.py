@@ -48,13 +48,42 @@ class Gamescope:
         self._a_nofocus = self._overlay.intern_atom('GAMESCOPE_NO_FOCUS')
         self._rect = None          # focused game window on the game display: x, y, w, h
         self._rect_time = 0.0
+        self._output = None        # gamescope's output size and when it was read
+        self._output_time = 0.0
         logger.info(f"Game Mode: game display {GAME_DISPLAY}, overlay display {OVERLAY_DISPLAY}")
 
     # --- geometry -----------------------------------------------------------------
+    def _output_size(self):
+        """Size of gamescope's real output. Steam's display can be smaller (1080p UI on a 1440p TV): gamescope
+        scales the game up but draws external overlays 1:1, so overlay space has to be the output, not :0's root.
+        mangoapp's window is always sized to the output; without it, fall back to the root. Caller holds no lock
+        requirement: only reads from the overlay connection."""
+        now = time.monotonic()
+        if self._output and now - self._output_time < 2.0:
+            return self._output
+        root = self._overlay.screen().root
+        size = (self._overlay.screen().width_in_pixels, self._overlay.screen().height_in_pixels)
+        try:
+            for win in root.query_tree().children:
+                try:
+                    cls = win.get_wm_class()
+                except Exception:
+                    continue
+                if cls and 'mangoapp' in cls[0]:
+                    geo = win.get_geometry()
+                    if geo.width > 1 and geo.height > 1:
+                        size = (geo.width, geo.height)
+                    break
+        except Exception as e:
+            logger.debug(f"Game Mode: output size lookup failed: {e}")
+        if size != self._output:
+            logger.info(f"Game Mode: output {size[0]}x{size[1]}")
+        self._output, self._output_time = size, now
+        return size
+
     def overlay_size(self):
         with self._lock:
-            s = self._overlay.screen()
-            return s.width_in_pixels, s.height_in_pixels
+            return self._output_size()
 
     def _game_window_rect(self):
         """Where the focused game window sits on the game display (refreshed every second)."""
@@ -82,8 +111,7 @@ class Gamescope:
     def game_to_overlay(self, x, y):
         """gamescope fits the focused window into the output keeping its aspect ratio, centred."""
         gx, gy, gw, gh = self._game_window_rect()
-        s = self._overlay.screen()
-        ow, oh = s.width_in_pixels, s.height_in_pixels
+        ow, oh = self._output_size()
         scale = min(ow / gw, oh / gh)
         off_x, off_y = (ow - gw * scale) / 2, (oh - gh * scale) / 2
         return int(off_x + (x - gx) * scale), int(off_y + (y - gy) * scale)
@@ -127,6 +155,14 @@ class Gamescope:
             return self._overlay.get_selection_owner(atom) == self._claim_window
 
     # --- overlay window -------------------------------------------------------------
+    def size_overlay_window(self, window_id):
+        """Stretch the popup host over the whole output; Qt clamps it to :0's (smaller) root."""
+        with self._lock:
+            w, h = self._output_size()
+            win = self._overlay.create_resource_object('window', window_id)
+            win.configure(x=0, y=0, width=w, height=h)
+            self._overlay.flush()
+
     def prepare_overlay_window(self, window_id):
         """Before the host is mapped: never focusable, overlay off until something is shown."""
         with self._lock:

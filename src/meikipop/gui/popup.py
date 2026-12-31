@@ -5,7 +5,7 @@ import threading
 import time
 from typing import List, Optional
 
-from PyQt6.QtCore import QTimer, QPoint, QSize, QEvent, pyqtSignal
+from PyQt6.QtCore import QTimer, QPoint, QRect, QSize, QEvent, pyqtSignal
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QFontInfo
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QApplication, QScrollArea
@@ -17,6 +17,13 @@ from meikipop.dictionary.lookup import DictionaryEntry, KanjiEntry
 from meikipop.gamescope import IS_GAMESCOPE, gamescope
 from meikipop.gui.kwin_cursor import kwin_cursor
 from meikipop.gui.magpie_manager import magpie_manager
+
+
+def _screen_geometry(screen):
+    """Screen rect for placing the popup; in Game Mode gamescope's output (see gamescope._output_size)."""
+    if IS_GAMESCOPE:
+        return QRect(0, 0, *gamescope().overlay_size())
+    return screen.geometry()
 
 if IS_WINDOWS:
     from meikipop.gui import win32_focus
@@ -148,9 +155,10 @@ class Popup(QWidget):
         host.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         host.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         host.setStyleSheet("background: transparent;")
-        host.setGeometry(QApplication.primaryScreen().geometry())
+        host.setGeometry(_screen_geometry(QApplication.primaryScreen()))
         gamescope().prepare_overlay_window(int(host.winId()))  # before mapping: no focus, overlay off
         host.show()
+        gamescope().size_overlay_window(int(host.winId()))
         return host
 
     def _set_overlay_visible(self, visible):
@@ -219,7 +227,7 @@ class Popup(QWidget):
         horizontal_padding = margins.left() + margins.right() + (border_width * 2)
 
         screen = QApplication.primaryScreen()
-        self.max_content_width = (int(screen.geometry().width() * config.popup_max_width_percent / 100)) - horizontal_padding
+        self.max_content_width = (int(_screen_geometry(screen).width() * config.popup_max_width_percent / 100)) - horizontal_padding
 
         header_font = QFont(config.font_family)
         header_font.setPixelSize(config.font_size_header)
@@ -294,7 +302,7 @@ class Popup(QWidget):
 
         if self.is_visible:  # nothing to place while hidden (this runs every 10 ms)
             if previewing:  # centred near the top, where the Quick Access menu doesn't cover it
-                geo = (QApplication.primaryScreen()).geometry()
+                geo = _screen_geometry(QApplication.primaryScreen())
                 self.move((geo.width() - self.width()) // 2, geo.height() // 8)
             else:
                 mouse_pos = self.cursor_pos()
@@ -538,7 +546,7 @@ class Popup(QWidget):
     def move_to(self, x, y):
         cursor_point = QPoint(x, y)
         screen = QApplication.screenAt(cursor_point) or QApplication.primaryScreen()
-        screen_geo = screen.geometry()
+        screen_geo = _screen_geometry(screen)
         offset = 15
 
         ratio = screen.devicePixelRatio()
@@ -656,7 +664,7 @@ class Popup(QWidget):
         full_height = self._entry_heights[-1] + footer_height + vertical_padding
 
         screen = QApplication.screenAt(self.geometry().center()) or QApplication.primaryScreen()
-        screen_geo = screen.geometry()
+        screen_geo = _screen_geometry(screen)
         max_height = screen_geo.height() if config.popup_max_height_percent <= 0 \
             else int(screen_geo.height() * config.popup_max_height_percent / 100)
         max_height = min(max_height, screen_geo.bottom() - self.y())

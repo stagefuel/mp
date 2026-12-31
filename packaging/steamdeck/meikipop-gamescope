@@ -1,4 +1,9 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Started via /usr/bin/env so an LD_PRELOAD shim that scrubs itself when SteamAppId is set (steam-nvtfp, NVIDIA) drops
+# out before bash runs: with it and Steam's gameoverlayrenderer.so both loaded, every fork in bash hangs.
+# NVIDIA: the gamescope WSI layer plus explicit sync breaks gamescope's Vulkan state and the PipeWire capture then
+# crashes gamescope (gamescope#1662), so games started through here run without gamescope WSI there.
+[ -e /proc/driver/nvidia/version ] && export ENABLE_GAMESCOPE_WSI=0
 # meikipop-gamescope - run meikipop's lookup popup next to a game in Steam Deck Game Mode.
 #
 # Steam: game -> Properties -> General -> Launch Options:
